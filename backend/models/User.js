@@ -1,6 +1,8 @@
 // backend/models/User.js
 const mongoose = require('mongoose');
 const bcrypt = require('bcrypt');
+const { isValidEmail } = require('../lib/email');
+const { passwordTooLong } = require('../lib/password');
 
 const userSchema = new mongoose.Schema({
   name: {
@@ -15,12 +17,16 @@ const userSchema = new mongoose.Schema({
     unique: true,
     trim: true,
     lowercase: true,
-    match: [/^\w+([.-]?\w+)*@\w+([.-]?\w+)*(\.\w{2,3})+$/, 'Please enter a valid email']
+    validate: { validator: isValidEmail, message: 'Please enter a valid email' }
   },
   password: {
     type: String,
     required: [true, 'Password is required'],
     minlength: [6, 'Password must be at least 6 characters long']
+  },
+  phone: {
+    type: String,
+    trim: true
   },
   role: {
     type: String,
@@ -29,6 +35,17 @@ const userSchema = new mongoose.Schema({
   },
   refreshToken: {
     type: String
+  },
+  // Password reset: only a SHA-256 hash of the emailed token is stored, so a database leak can't be used to reset passwords.
+  resetTokenHash: {
+    type: String,
+    index: { sparse: true }
+  },
+  resetTokenExpires: {
+    type: Date
+  },
+  passwordChangedAt: {
+    type: Date
   },
   createdAt: {
     type: Date,
@@ -40,16 +57,13 @@ const userSchema = new mongoose.Schema({
 });
 
 // Hash password before saving
-userSchema.pre('save', async function(next) {
-  if (!this.isModified('password')) return next();
-  
-  try {
-    const salt = await bcrypt.genSalt(10);
-    this.password = await bcrypt.hash(this.password, salt);
-    next();
-  } catch (error) {
-    next(error);
-  }
+// Mongoose 9 no longer passes next() to pre hooks: return to continue, throw to abort.
+userSchema.pre('save', async function() {
+  if (!this.isModified('password')) return;
+  // Last line of defence for any code path that sets a password (routes, seed scripts).
+  if (passwordTooLong(this.password)) throw new Error('Password is longer than 72 bytes');
+  const salt = await bcrypt.genSalt(12);
+  this.password = await bcrypt.hash(this.password, salt);
 });
 
 // Compare password method
@@ -62,6 +76,8 @@ userSchema.methods.toJSON = function() {
   const obj = this.toObject();
   delete obj.password;
   delete obj.refreshToken;
+  delete obj.resetTokenHash;
+  delete obj.resetTokenExpires;
   return obj;
 };
 
