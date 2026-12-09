@@ -5,7 +5,7 @@ import { useAuth } from '../context/AuthContext';
 import { readError } from '../lib/api';
 import useTitle from '../lib/useTitle';
 
-const EMAIL_RE = /^[^\s@]+@[^\s@]+\.[^\s@]{2,}$/;
+const EMAIL_RE = /^[^\s@]{1,64}@(?:[^\s@.]+\.)+[^\s@.]{2,}$/; // linear-time; the 254-character cap is checked alongside it
 
 export default function SignIn({ initialMode = 'signin' }) {
   const [params] = useSearchParams();
@@ -36,7 +36,7 @@ export default function SignIn({ initialMode = 'signin' }) {
   const validate = () => {
     const e = {};
     if (mode === 'register' && form.name.trim().length < 2) e.name = 'Enter your full name';
-    if (!EMAIL_RE.test(form.email.trim())) e.email = 'Enter a valid email address';
+    if (form.email.trim().length > 254 || !EMAIL_RE.test(form.email.trim())) e.email = 'Enter a valid email address';
     if (mode === 'register' && form.password.length < 8) e.password = 'Use at least 8 characters';
     if (mode !== 'register' && !form.password) e.password = 'Enter your password';
     return e;

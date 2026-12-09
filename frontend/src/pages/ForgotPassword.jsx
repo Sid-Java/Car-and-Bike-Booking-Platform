@@ -4,7 +4,7 @@ import { Field, Notice } from '../components/ui';
 import { api, readError } from '../lib/api';
 import useTitle from '../lib/useTitle';
 
-const EMAIL_RE = /^[^\s@]+@[^\s@]+\.[^\s@]{2,}$/;
+const EMAIL_RE = /^[^\s@]{1,64}@(?:[^\s@.]+\.)+[^\s@.]{2,}$/; // linear-time; the 254-character cap is checked alongside it
 
 export default function ForgotPassword() {
   useTitle('Forgot password');
@@ -24,7 +24,7 @@ export default function ForgotPassword() {
     e.preventDefault();
     setFormError('');
     const value = email.trim();
-    if (!EMAIL_RE.test(value)) {
+    if (value.length > 254 || !EMAIL_RE.test(value)) {
       setError('Enter a valid email address');
       document.querySelector('[name="email"]')?.focus();
       return;

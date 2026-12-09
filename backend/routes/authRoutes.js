@@ -8,7 +8,7 @@ const { requireAuth } = require('../middleware/auth');
 const sendEmail = require('../utils/sendEmail');
 const { registrationEmail, passwordResetEmail, passwordChangedEmail } = require('../utils/emailTemplates');
 
-const EMAIL_RE = /^[^\s@]+@[^\s@]+\.[^\s@]{2,}$/;
+const { isValidEmail } = require('../lib/email');
 // 10 failed sign-ins per 15 minutes per IP; registrations are capped separately.
 const limiterBase = {
   windowMs: 15 * 60 * 1000,
@@ -67,7 +67,7 @@ router.post('/register', registerLimiter, async (req, res, next) => {
     const password = String(req.body.password || '');
     const fields = {};
     if (name.length < 2) fields.name = 'Enter your full name';
-    if (!EMAIL_RE.test(email)) fields.email = 'Enter a valid email address';
+    if (!isValidEmail(email)) fields.email = 'Enter a valid email address';
     if (password.length < 8) fields.password = 'Use at least 8 characters';
     else if (password.length > 128) fields.password = 'Use at most 128 characters';
     if (Object.keys(fields).length) return res.status(400).json({ error: 'Check the highlighted fields', fields });
@@ -105,7 +105,7 @@ router.post('/login', loginLimiter, async (req, res, next) => {
 router.post('/forgot-password', forgotLimiter, forgotPerEmail, async (req, res, next) => {
   try {
     const email = String(req.body.email || '').trim().toLowerCase();
-    if (!EMAIL_RE.test(email)) {
+    if (!isValidEmail(email)) {
       return res.status(400).json({ error: 'Enter a valid email address', fields: { email: 'Enter a valid email address' } });
     }
     const user = await User.findOne({ email });

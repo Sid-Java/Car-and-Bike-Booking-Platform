@@ -45,3 +45,23 @@ test('baseline: register, sign in, refresh and sign out work', async () => {
   assert.equal(me.status, 200);
   assert.equal(me.body.email, 'asha@example.com');
 });
+
+test('#7 ReDoS: hostile email input is rejected fast', async () => {
+  const { isValidEmail } = require('../lib/email');
+  for (const ok of ['a@b.co', 'first.last@mail.example.com', 'x+tag@sub.domain.in']) assert.equal(isValidEmail(ok), true, ok);
+  for (const bad of ['a@b', 'a@b.c', 'a@b..com', '@b.com', 'a b@c.com', 'a@b@c.com', `${'a'.repeat(65)}@b.com`, `a@${'b'.repeat(250)}.com`]) {
+    assert.equal(isValidEmail(bad), false, bad);
+  }
+  // 90,000 dots took ~4 s per request with the old pattern.
+  for (const evil of [`a@${'.'.repeat(90000)}@`, `a@${'a.'.repeat(45000)}`, `${'a'.repeat(90000)}@x.com`]) {
+    const t = process.hrtime.bigint();
+    assert.equal(isValidEmail(evil), false);
+    assert.ok(Number(process.hrtime.bigint() - t) / 1e6 < 50, 'regex took too long');
+  }
+  const t = Date.now();
+  const res = await register({ name: 'Evil', email: `a@${'.'.repeat(90000)}@`, password: 'whatever-pass-1' });
+  assert.equal(res.status, 400);
+  assert.ok(Date.now() - t < 1000, `register took ${Date.now() - t} ms`);
+  const forgot = await request(app).post('/api/auth/forgot-password').send({ email: `a@${'.'.repeat(90000)}@` });
+  assert.equal(forgot.status, 400);
+});
