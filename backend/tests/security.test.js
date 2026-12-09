@@ -155,3 +155,61 @@ test('#14 timing: refresh tokens are compared in constant time and still validat
   const r = await request(app).post('/api/auth/refresh-token').set('Cookie', `refreshToken=${stale}`);
   assert.equal(r.status, 401);
 });
+
+test('mongoose 9: fleet sync, browse, quote, book, list, cancel and admin edits all work', async () => {
+  const { syncFleet, ensureAdmin } = require('../lib/fleetSync');
+  await syncFleet({ log: () => {} });
+  await syncFleet({ log: () => {} }); // second run: upserts and settings updates, no duplicates
+  assert.equal(await ensureAdmin({ email: 'admin@example.com', password: 'admin-password-123' }), true);
+
+  const list = await request(app).get('/api/vehicles?type=car');
+  assert.equal(list.status, 200);
+  assert.ok(list.body.results.length > 10, 'fleet seeded');
+  const car = list.body.results.find((v) => v.available !== false);
+  const one = await request(app).get(`/api/vehicles/${car.id}`);
+  assert.equal(one.status, 200);
+  assert.equal((await request(app).get('/api/vehicles/not-an-id')).status, 404);
+
+  const day = (n) => new Date(Date.now() + n * 864e5).toISOString().slice(0, 10);
+  const quote = await request(app).post('/api/bookings/quote').send({ vehicleId: car.id, start: day(10), end: day(12) });
+  assert.equal(quote.status, 200);
+
+  const reg = await register({ name: 'Booker', email: 'booker@example.com', password: 'booking-pass-1' });
+  const auth = { Authorization: `Bearer ${reg.body.token}` };
+  const booking = await request(app).post('/api/bookings').set(auth)
+    .send({ vehicleId: car.id, start: day(10), end: day(12), name: 'Booker Test', phone: '9876543210', location: (car.locations || [])[0] });
+  assert.equal(booking.status, 201, JSON.stringify(booking.body));
+  const id = booking.body.id || booking.body._id;
+  // Same car, overlapping dates: refused.
+  const clash = await request(app).post('/api/bookings').set(auth)
+    .send({ vehicleId: car.id, start: day(11), end: day(13), name: 'Booker Test', phone: '9876543210', location: (car.locations || [])[0] });
+  assert.equal(clash.status, 409);
+  const mine = await request(app).get('/api/bookings/mine').set(auth);
+  assert.equal(mine.status, 200);
+  assert.equal((await request(app).get(`/api/bookings/${id}`).set(auth)).status, 200);
+  assert.equal((await request(app).post(`/api/bookings/${id}/cancel`).set(auth)).status, 200);
+
+  const admin = await login({ email: 'admin@example.com', password: 'admin-password-123' });
+  const adminAuth = { Authorization: `Bearer ${admin.body.token}` };
+  assert.equal((await request(app).get('/api/bookings').set(adminAuth)).status, 200);
+  const created = await request(app).post('/api/vehicles').set(adminAuth).send({ name: 'Test Car', brand: 'X', category: 'car', price: 500 });
+  assert.equal(created.status, 201);
+  const updated = await request(app).put(`/api/vehicles/${created.body.id}`).set(adminAuth).send({ price: 650 });
+  assert.equal(updated.status, 200);
+  assert.equal((await request(app).delete(`/api/vehicles/${created.body.id}`).set(adminAuth)).status, 200);
+  assert.equal((await request(app).get('/api/bookings').set(auth)).status, 403);
+});
+
+test('mongoose 9: password reset updates the password', async () => {
+  const crypto = require('crypto');
+  const User = require('../models/User');
+  await register({ name: 'Reset', email: 'reset@example.com', password: 'old-password-1' });
+  const token = crypto.randomBytes(32).toString('base64url');
+  await User.updateOne({ email: 'reset@example.com' }, { $set: {
+    resetTokenHash: crypto.createHash('sha256').update(token).digest('hex'),
+    resetTokenExpires: new Date(Date.now() + 6e5) } });
+  const r = await request(app).post('/api/auth/reset-password').send({ token, password: 'new-password-1' });
+  assert.equal(r.status, 200, JSON.stringify(r.body));
+  assert.equal((await login({ email: 'reset@example.com', password: 'new-password-1' })).status, 200);
+  assert.equal((await login({ email: 'reset@example.com', password: 'old-password-1' })).status, 401);
+});

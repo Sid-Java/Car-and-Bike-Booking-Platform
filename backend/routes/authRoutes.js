@@ -170,7 +170,7 @@ router.post('/reset-password', resetLimiter, async (req, res, next) => {
     const user = await User.findOneAndUpdate(
       { resetTokenHash: hashToken(token), resetTokenExpires: { $gt: new Date() } },
       { $unset: { resetTokenHash: 1, resetTokenExpires: 1 } },
-      { new: true }
+      { returnDocument: 'after' }
     );
     if (!user) return res.status(400).json(invalid);
 

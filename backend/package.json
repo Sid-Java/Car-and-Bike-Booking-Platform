@@ -25,14 +25,14 @@
     "express-rate-limit": "8.7.5",
     "helmet": "8.3.0",
     "jsonwebtoken": "9.0.3",
-    "mongoose": "8.24.11",
+    "mongoose": "9.13.3",
     "morgan": "1.12.1",
     "multer": "2.5.0",
     "nodemailer": "10.6.1",
     "sharp": "0.35.5"
   },
   "devDependencies": {
-    "mongodb-memory-server": "11.4.0",
+    "mongodb-memory-server": "12.0.0",
     "supertest": "7.3.2"
   },
   "engines": {

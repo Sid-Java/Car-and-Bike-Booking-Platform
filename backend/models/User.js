@@ -57,18 +57,13 @@ const userSchema = new mongoose.Schema({
 });
 
 // Hash password before saving
-userSchema.pre('save', async function(next) {
-  if (!this.isModified('password')) return next();
+// Mongoose 9 no longer passes next() to pre hooks: return to continue, throw to abort.
+userSchema.pre('save', async function() {
+  if (!this.isModified('password')) return;
   // Last line of defence for any code path that sets a password (routes, seed scripts).
-  if (passwordTooLong(this.password)) return next(new Error('Password is longer than 72 bytes'));
-
-  try {
-    const salt = await bcrypt.genSalt(12);
-    this.password = await bcrypt.hash(this.password, salt);
-    next();
-  } catch (error) {
-    next(error);
-  }
+  if (passwordTooLong(this.password)) throw new Error('Password is longer than 72 bytes');
+  const salt = await bcrypt.genSalt(12);
+  this.password = await bcrypt.hash(this.password, salt);
 });
 
 // Compare password method
