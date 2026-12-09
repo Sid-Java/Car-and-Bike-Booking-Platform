@@ -31,7 +31,7 @@ export default function ResetPassword() {
     e.preventDefault();
     const v = {};
     if (form.password.length < 8) v.password = 'Use at least 8 characters';
-    else if (form.password.length > 128) v.password = 'Use at most 128 characters';
+    else if (new TextEncoder().encode(form.password).length > 72) v.password = 'Use at most 72 characters (fewer if it has emoji or non-English letters)';
     else if (form.confirm !== form.password) v.confirm = 'Passwords don’t match';
     setErrors(v);
     setFormError('');

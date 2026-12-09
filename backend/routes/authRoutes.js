@@ -9,6 +9,7 @@ const sendEmail = require('../utils/sendEmail');
 const { registrationEmail, passwordResetEmail, passwordChangedEmail } = require('../utils/emailTemplates');
 
 const { isValidEmail } = require('../lib/email');
+const { passwordTooLong, TOO_LONG_MESSAGE } = require('../lib/password');
 // 10 failed sign-ins per 15 minutes per IP; registrations are capped separately.
 const limiterBase = {
   windowMs: 15 * 60 * 1000,
@@ -69,7 +70,7 @@ router.post('/register', registerLimiter, async (req, res, next) => {
     if (name.length < 2) fields.name = 'Enter your full name';
     if (!isValidEmail(email)) fields.email = 'Enter a valid email address';
     if (password.length < 8) fields.password = 'Use at least 8 characters';
-    else if (password.length > 128) fields.password = 'Use at most 128 characters';
+    else if (passwordTooLong(password)) fields.password = TOO_LONG_MESSAGE;
     if (Object.keys(fields).length) return res.status(400).json({ error: 'Check the highlighted fields', fields });
 
     if (await User.exists({ email })) {
@@ -91,6 +92,7 @@ router.post('/login', loginLimiter, async (req, res, next) => {
   try {
     const email = String(req.body.email || '').trim().toLowerCase();
     const password = String(req.body.password || '');
+    // Sign-in still accepts up to 128 characters so accounts created before the 72-byte rule keep working.
     if (!email || !password || password.length > 128) return res.status(400).json({ error: 'Enter your email and password' });
     const user = await User.findOne({ email });
     if (!user || !(await user.comparePassword(password))) {
@@ -135,7 +137,7 @@ router.post('/reset-password', resetLimiter, async (req, res, next) => {
     const token = String(req.body.token || '');
     const password = String(req.body.password || '');
     if (password.length < 8) return res.status(400).json({ error: 'Check the highlighted fields', fields: { password: 'Use at least 8 characters' } });
-    if (password.length > 128) return res.status(400).json({ error: 'Check the highlighted fields', fields: { password: 'Use at most 128 characters' } });
+    if (passwordTooLong(password)) return res.status(400).json({ error: 'Check the highlighted fields', fields: { password: TOO_LONG_MESSAGE } });
     const invalid = { error: 'This reset link is invalid or has expired. Request a new one.', code: 'RESET_INVALID' };
     if (!/^[A-Za-z0-9_-]{40,64}$/.test(token)) return res.status(400).json(invalid);
 

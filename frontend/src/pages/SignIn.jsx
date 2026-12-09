@@ -38,6 +38,7 @@ export default function SignIn({ initialMode = 'signin' }) {
     if (mode === 'register' && form.name.trim().length < 2) e.name = 'Enter your full name';
     if (form.email.trim().length > 254 || !EMAIL_RE.test(form.email.trim())) e.email = 'Enter a valid email address';
     if (mode === 'register' && form.password.length < 8) e.password = 'Use at least 8 characters';
+    else if (mode === 'register' && new TextEncoder().encode(form.password).length > 72) e.password = 'Use at most 72 characters (fewer if it has emoji or non-English letters)';
     if (mode !== 'register' && !form.password) e.password = 'Enter your password';
     return e;
   };

@@ -65,3 +65,23 @@ test('#7 ReDoS: hostile email input is rejected fast', async () => {
   const forgot = await request(app).post('/api/auth/forgot-password').send({ email: `a@${'.'.repeat(90000)}@` });
   assert.equal(forgot.status, 400);
 });
+
+test('#2 bcrypt: passwords over 72 bytes are refused, not silently cut', async () => {
+  const at72 = 'p'.repeat(71) + '1';
+  const ok = await register({ name: 'Max', email: 'max72@example.com', password: at72 });
+  assert.equal(ok.status, 201);
+  // Before: 128 characters allowed, so anything after byte 72 was ignored by bcrypt.
+  const tooLong = await register({ name: 'Long', email: 'long@example.com', password: 'p'.repeat(72) + 'tail' });
+  assert.equal(tooLong.status, 400);
+  assert.match(tooLong.body.fields.password, /72/);
+  // 25 Devanagari letters = 75 bytes: short in characters, too long for bcrypt.
+  const hindi = await register({ name: 'Hindi', email: 'hindi@example.com', password: 'क'.repeat(25) });
+  assert.equal(hindi.status, 400);
+  const emoji = await register({ name: 'Emoji', email: 'emoji@example.com', password: '🔑'.repeat(19) });
+  assert.equal(emoji.status, 400);
+  // The model refuses too, whatever code path sets the password.
+  const User = require('../models/User');
+  await assert.rejects(new User({ name: 'Direct', email: 'direct@example.com', password: 'x'.repeat(73) }).save(), /72 bytes/);
+  // Sign-in itself still works for the 72-byte account.
+  assert.equal((await login({ email: 'max72@example.com', password: at72 })).status, 200);
+});
