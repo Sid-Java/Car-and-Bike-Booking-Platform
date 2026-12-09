@@ -45,6 +45,11 @@ const loginPerAccount = rateLimit({
 const RESET_TTL_MINUTES = 30;
 const FORGOT_MESSAGE = 'If an account exists for that email, we’ve sent a link to reset the password.';
 const hashToken = (token) => crypto.createHash('sha256').update(token).digest('hex');
+// Constant-time comparison for secrets (#14). Hashing both sides first gives
+// equal-length inputs, as timingSafeEqual requires, without leaking the length.
+const safeEqual = (a, b) =>
+  typeof a === 'string' && typeof b === 'string' &&
+  crypto.timingSafeEqual(crypto.createHash('sha256').update(a).digest(), crypto.createHash('sha256').update(b).digest());
 const appOrigin = () => config.corsOrigins[0];
 
 const cookieOptions = {
@@ -189,7 +194,7 @@ router.post('/refresh-token', refreshLimiter, async (req, res) => {
   try {
     const decoded = jwt.verify(refreshToken, config.jwtRefreshSecret, { algorithms: ['HS256'] });
     const user = await User.findById(decoded.id);
-    if (!user || user.refreshToken !== refreshToken) return res.status(401).json({ error: 'Session expired' });
+    if (!user || !safeEqual(user.refreshToken, refreshToken)) return res.status(401).json({ error: 'Session expired' });
     const session = await startSession(res, user);
     return res.json(session);
   } catch {

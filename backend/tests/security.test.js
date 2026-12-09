@@ -138,3 +138,20 @@ test('#20 Unicode: accounts stored before canonical emails still sign in', async
   assert.equal((await login({ email: 'ren\u00e9@example.com', password: 'legacy-pass-1' })).status, 200);
   assert.equal((await register({ name: 'Dupe', email: 'ren\u00e9@example.com', password: 'other-pass-1' })).status, 409);
 });
+
+test('#14 timing: refresh tokens are compared in constant time and still validated', async () => {
+  const src = require('fs').readFileSync(require('path').join(__dirname, '../routes/authRoutes.js'), 'utf8');
+  assert.doesNotMatch(src, /refreshToken\s*!==\s*refreshToken/);
+  assert.match(src, /timingSafeEqual/);
+  const agent = request.agent(app);
+  await agent.post('/api/auth/register').send({ name: 'Ravi', email: 'ravi@example.com', password: 'refresh-pass-1' });
+  assert.equal((await agent.post('/api/auth/refresh-token')).status, 200);
+  // A validly signed token that is no longer the stored one (rotated) is refused.
+  const jwt = require('jsonwebtoken');
+  const User = require('../models/User');
+  const u = await User.findOne({ email: 'ravi@example.com' });
+  // Backdated so it differs from the stored token (same data in the same second signs identically).
+  const stale = jwt.sign({ id: u._id, iat: Math.floor(Date.now() / 1000) - 3600 }, process.env.JWT_REFRESH_SECRET, { expiresIn: '7d', algorithm: 'HS256' });
+  const r = await request(app).post('/api/auth/refresh-token').set('Cookie', `refreshToken=${stale}`);
+  assert.equal(r.status, 401);
+});
