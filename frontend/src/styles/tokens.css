@@ -1,0 +1,82 @@
+/* Carbook design tokens — warm ivory, near-black ink, one burnt-orange accent. */
+:root {
+  /* Surfaces */
+  --ivory: #f3eee4;
+  --paper: #fbf8f2;
+  --sand: #e9e2d4;
+  --plate: #12100e; /* photo plates */
+  --plate-2: #1d1a17;
+
+  /* Ink */
+  --ink: #15120f;
+  --ink-2: #4a443c; /* 8.3:1 on ivory */
+  --ink-3: #6b645a; /* 5.0:1 on ivory — smallest text that still passes AA */
+  --on-plate: #f3eee4;
+  --on-plate-2: #b4ab9d;
+
+  /* Lines */
+  --line: #e0d8c8;
+  --line-strong: #c9bfac;
+
+  /* Accent */
+  --accent: #c2410c; /* white text 5.2:1 */
+  --accent-hover: #a8370a;
+  --accent-text: #a8370a; /* accent as text on ivory, 5.9:1 */
+  --accent-tint: #f6dfd0;
+
+  /* Status */
+  --ok: #2f6b3a;
+  --ok-tint: #dfeadb;
+  --warn: #8a5a00;
+  --warn-tint: #f4e6c4;
+  --danger: #a3261b;
+  --danger-tint: #f6dcd6;
+
+  /* Type */
+  --font-display: 'Archivo Variable', 'Archivo', 'Arial Narrow', sans-serif;
+  --font-ui: 'IBM Plex Sans', system-ui, -apple-system, 'Segoe UI', sans-serif;
+  --font-mono: 'IBM Plex Mono', ui-monospace, 'SFMono-Regular', monospace;
+
+  --t-xs: 0.75rem;
+  --t-sm: 0.875rem;
+  --t-md: 1rem;
+  --t-lg: 1.125rem;
+  --t-xl: 1.375rem;
+  --t-2xl: clamp(1.625rem, 1.2rem + 1.6vw, 2.25rem);
+  --t-3xl: clamp(2rem, 1.3rem + 3vw, 3.25rem);
+  --t-hero: clamp(2.5rem, 1.2rem + 5.6vw, 6rem);
+
+  /* Space (4px base) */
+  --s1: 4px;
+  --s2: 8px;
+  --s3: 12px;
+  --s4: 16px;
+  --s5: 24px;
+  --s6: 32px;
+  --s7: 48px;
+  --s8: 64px;
+  --s9: 96px;
+
+  --gutter: clamp(16px, 4vw, 40px);
+  --max: 1320px;
+
+  /* Shape */
+  --r-sm: 10px;
+  --r: 16px;
+  --r-lg: 28px;
+  --pill: 999px;
+
+  --control-h: 52px;
+  --shadow-1: 0 1px 2px rgb(21 18 15 / 0.06), 0 2px 8px rgb(21 18 15 / 0.05);
+  --shadow-2: 0 2px 6px rgb(21 18 15 / 0.06), 0 18px 40px -12px rgb(21 18 15 / 0.22);
+  --shadow-3: 0 30px 60px -20px rgb(21 18 15 / 0.35);
+
+  /* Motion */
+  --ease: cubic-bezier(0.2, 0.7, 0.2, 1);
+  --ease-out: cubic-bezier(0.16, 1, 0.3, 1);
+  --dur-1: 140ms;
+  --dur-2: 240ms;
+  --dur-3: 420ms;
+
+  --header-h: 64px;
+}

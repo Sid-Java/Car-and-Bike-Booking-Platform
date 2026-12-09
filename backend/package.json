@@ -1,31 +1,41 @@
 {
-  "name": "backend",
+  "name": "carbook-api",
   "version": "1.0.0",
-  "description": "",
-  "main": "index.js",
+  "description": "Carbook car & bike booking API",
+  "main": "server.js",
   "scripts": {
-    "dev": "nodemon server.js"
+    "start": "node server.js",
+    "dev": "node --watch server.js",
+    "dev:local": "node scripts/dev-local.js",
+    "seed": "node scripts/seed.js",
+    "migrate": "node scripts/migrate-legacy.js",
+    "test": "node --test tests/*.test.js"
   },
   "keywords": [],
   "author": "",
   "license": "ISC",
   "type": "commonjs",
   "dependencies": {
-    "bcrypt": "^6.0.0",
-    "body-parser": "^2.2.0",
-    "cookie-parser": "^1.4.7",
-    "cors": "^2.8.5",
-    "dotenv": "^17.0.0",
-    "express": "^5.1.0",
-    "express-rate-limit": "^8.0.1",
-    "jsonwebtoken": "^9.0.2",
-    "mongodb": "^6.17.0",
-    "mongoose": "^8.16.1",
-    "morgan": "^1.10.1",
-    "multer": "^2.0.2",
-    "nodemailer": "^7.0.5"
+    "@vercel/blob": "2.4.0",
+    "bcrypt": "6.0.0",
+    "cookie-parser": "1.4.7",
+    "cors": "2.8.6",
+    "dotenv": "17.4.2",
+    "express": "5.3.0",
+    "express-rate-limit": "8.7.5",
+    "helmet": "8.3.0",
+    "jsonwebtoken": "9.0.3",
+    "mongoose": "8.24.11",
+    "morgan": "1.12.1",
+    "multer": "2.5.0",
+    "nodemailer": "10.6.1",
+    "sharp": "0.35.5"
   },
   "devDependencies": {
-    "nodemon": "^3.1.10"
+    "mongodb-memory-server": "11.4.0",
+    "supertest": "7.3.2"
+  },
+  "engines": {
+    "node": ">=20"
   }
 }

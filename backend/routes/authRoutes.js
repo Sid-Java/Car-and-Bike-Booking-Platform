@@ -1,220 +1,196 @@
 const router = require('express').Router();
+const crypto = require('crypto');
 const jwt = require('jsonwebtoken');
+const rateLimit = require('express-rate-limit');
 const User = require('../models/User');
-const { verifyToken } = require('../models/VerifyToken');
+const config = require('../config');
+const { requireAuth } = require('../middleware/auth');
 const sendEmail = require('../utils/sendEmail');
-const { registrationEmail } = require('../utils/emailTemplates');
+const { registrationEmail, passwordResetEmail, passwordChangedEmail } = require('../utils/emailTemplates');
 
-// Input validation middleware
-const validateLoginInput = (req, res, next) => {
-  const { email, password } = req.body;
-  
-  if (!email || !password) {
-    return res.status(400).json({ error: 'Email and password are required' });
-  }
-  
-  if (password.length < 6) {
-    return res.status(400).json({ error: 'Password must be at least 6 characters long' });
-  }
-  
-  next();
+const EMAIL_RE = /^[^\s@]+@[^\s@]+\.[^\s@]{2,}$/;
+// 10 failed sign-ins per 15 minutes per IP; registrations are capped separately.
+const limiterBase = {
+  windowMs: 15 * 60 * 1000,
+  standardHeaders: 'draft-7',
+  legacyHeaders: false,
+  message: { error: 'Too many attempts. Try again in a few minutes.' },
+};
+const loginLimiter = rateLimit({ ...limiterBase, limit: config.env === 'test' ? 1000 : 10, skipSuccessfulRequests: true });
+const registerLimiter = rateLimit({ ...limiterBase, windowMs: 60 * 60 * 1000, limit: config.env === 'test' ? 1000 : 10 });
+const refreshLimiter = rateLimit({ ...limiterBase, limit: config.env === 'test' ? 1000 : 60 });
+// Reset emails: 5 per hour per IP, and 3 per hour per address so nobody can flood someone's inbox.
+const forgotLimiter = rateLimit({ ...limiterBase, windowMs: 60 * 60 * 1000, limit: config.env === 'test' ? 1000 : 5 });
+const forgotPerEmail = rateLimit({
+  ...limiterBase,
+  windowMs: 60 * 60 * 1000,
+  limit: config.env === 'test' ? 1000 : 3,
+  keyGenerator: (req) => `email:${String(req.body?.email || '').trim().toLowerCase()}`,
+  // Pretend success so the limiter can't be used to learn which emails have accounts.
+  handler: (_req, res) => res.json({ message: FORGOT_MESSAGE }),
+});
+const resetLimiter = rateLimit({ ...limiterBase, limit: config.env === 'test' ? 1000 : 10 });
+
+const RESET_TTL_MINUTES = 30;
+const FORGOT_MESSAGE = 'If an account exists for that email, we’ve sent a link to reset the password.';
+const hashToken = (token) => crypto.createHash('sha256').update(token).digest('hex');
+const appOrigin = () => config.corsOrigins[0];
+
+const cookieOptions = {
+  httpOnly: true,
+  secure: config.env === 'production',
+  sameSite: 'strict', // same-origin app: the refresh cookie is never needed cross-site
+  maxAge: 7 * 24 * 60 * 60 * 1000,
+  path: '/api/auth',
 };
 
-const validateRegisterInput = (req, res, next) => {
-  const { name, email, password } = req.body;
-  
-  if (!name || !email || !password) {
-    return res.status(400).json({ error: 'All fields are required' });
-  }
-  
-  if (name.length < 2) {
-    return res.status(400).json({ error: 'Name must be at least 2 characters long' });
-  }
-  
-  if (password.length < 6) {
-    return res.status(400).json({ error: 'Password must be at least 6 characters long' });
-  }
-  
-  const emailRegex = /^\w+([.-]?\w+)*@\w+([.-]?\w+)*(\.\w{2,3})+$/;
-  if (!emailRegex.test(email)) {
-    return res.status(400).json({ error: 'Please enter a valid email' });
-  }
-  
-  next();
-};
-
-// Generate tokens
-const generateTokens = (user) => {
-  if (!process.env.JWT_SECRET || !process.env.JWT_REFRESH_SECRET) {
-    throw new Error('JWT secrets not configured');
-  }
-
-  const accessToken = jwt.sign(
-    { id: user._id, role: user.role },
-    process.env.JWT_SECRET,
-    { expiresIn: '15m' }
-  );
-  
-  const refreshToken = jwt.sign(
-    { id: user._id },
-    process.env.JWT_REFRESH_SECRET || process.env.JWT_SECRET, // Fallback to JWT_SECRET if refresh secret is not set
-    { expiresIn: '7d' }
-  );
-  
+function issueTokens(user) {
+  if (!config.jwtSecret) throw new Error('JWT_SECRET is not configured');
+  const accessToken = jwt.sign({ id: user._id, role: user.role }, config.jwtSecret, { expiresIn: '15m', algorithm: 'HS256' });
+  const refreshToken = jwt.sign({ id: user._id }, config.jwtRefreshSecret, { expiresIn: '7d', algorithm: 'HS256' });
   return { accessToken, refreshToken };
-};
+}
 
-// Register new user
-router.post('/register', validateRegisterInput, async (req, res) => {
+async function startSession(res, user) {
+  const { accessToken, refreshToken } = issueTokens(user);
+  user.refreshToken = refreshToken;
+  user.lastLogin = new Date();
+  await user.save();
+  res.cookie('refreshToken', refreshToken, cookieOptions);
+  return { user: user.toJSON(), token: accessToken };
+}
+
+router.post('/register', registerLimiter, async (req, res, next) => {
   try {
-    const { name, email, password } = req.body;
-    
-    // Check if user already exists
-    const existingUser = await User.findOne({ email });
-    if (existingUser) {
-      return res.status(400).json({ error: 'Email already registered' });
+    const name = String(req.body.name || '').trim();
+    const email = String(req.body.email || '').trim().toLowerCase();
+    const password = String(req.body.password || '');
+    const fields = {};
+    if (name.length < 2) fields.name = 'Enter your full name';
+    if (!EMAIL_RE.test(email)) fields.email = 'Enter a valid email address';
+    if (password.length < 8) fields.password = 'Use at least 8 characters';
+    else if (password.length > 128) fields.password = 'Use at most 128 characters';
+    if (Object.keys(fields).length) return res.status(400).json({ error: 'Check the highlighted fields', fields });
+
+    if (await User.exists({ email })) {
+      return res.status(409).json({ error: 'An account with this email already exists', fields: { email: 'Already registered — sign in instead' } });
     }
-    
-    // Create new user
     const user = new User({ name, email, password });
-    await user.save();
-    
-    // Send welcome email
-    try {
-      const { subject, html } = registrationEmail(name);
-      await sendEmail(email, subject, html);
-    } catch (emailError) {
-      console.error('Failed to send welcome email:', emailError);
-      // Don't return error to client, registration was successful
-    }
-    
-    res.status(201).json({ message: 'Registration successful' });
-  } catch (error) {
-    console.error('Registration error:', error);
-    res.status(500).json({ error: 'Registration failed' });
+    const session = await startSession(res, user);
+
+    sendEmail(email, ...Object.values(registrationEmail(name))).catch((e) =>
+      console.error('Welcome email failed:', e.message)
+    );
+    return res.status(201).json(session);
+  } catch (err) {
+    return next(err);
   }
 });
 
-// Login user
-router.post('/login', validateLoginInput, async (req, res) => {
+router.post('/login', loginLimiter, async (req, res, next) => {
   try {
-    const { email, password } = req.body;
-    console.log('Login attempt for email:', email);
-    
-    // Find user
+    const email = String(req.body.email || '').trim().toLowerCase();
+    const password = String(req.body.password || '');
+    if (!email || !password || password.length > 128) return res.status(400).json({ error: 'Enter your email and password' });
     const user = await User.findOne({ email });
-    if (!user) {
-      console.log('User not found:', email);
-      return res.status(401).json({ error: 'Invalid email or password' });
+    if (!user || !(await user.comparePassword(password))) {
+      return res.status(401).json({ error: 'That email and password don’t match' });
     }
-    
-    // Verify password
-    const isValidPassword = await user.comparePassword(password);
-    if (!isValidPassword) {
-      console.log('Invalid password for user:', email);
-      return res.status(401).json({ error: 'Invalid email or password' });
-    }
-    
-    // Generate tokens
-    console.log('Generating tokens for user:', email);
-    const { accessToken, refreshToken } = generateTokens(user);
-    
-    // Update user's refresh token and last login
-    user.refreshToken = refreshToken;
-    user.lastLogin = new Date();
-    await user.save();
-    
-    // Set refresh token in HTTP-only cookie
-    res.cookie('refreshToken', refreshToken, {
-      httpOnly: true,
-      secure: process.env.NODE_ENV === 'production',
-      sameSite: 'strict',
-      maxAge: 7 * 24 * 60 * 60 * 1000 // 7 days
-    });
-    
-    console.log('Login successful for user:', email);
-    res.json({
-      user: user.toJSON(),
-      token: accessToken
-    });
-  } catch (error) {
-    console.error('Login error details:', error);
-    console.error('Error stack:', error.stack);
-    res.status(500).json({ error: 'Login failed', details: error.message });
+    return res.json(await startSession(res, user));
+  } catch (err) {
+    return next(err);
   }
 });
 
-// Refresh token
-router.post('/refresh-token', async (req, res) => {
-  const refreshToken = req.cookies?.refreshToken;
-  
-  if (!refreshToken) {
-    return res.status(401).json({ error: 'Refresh token required' });
-  }
-  
+router.post('/forgot-password', forgotLimiter, forgotPerEmail, async (req, res, next) => {
   try {
-    // Verify refresh token
-    const decoded = jwt.verify(refreshToken, process.env.REFRESH_TOKEN_SECRET);
-    
-    // Find user and verify refresh token
-    const user = await User.findById(decoded.id);
-    if (!user || user.refreshToken !== refreshToken) {
-      return res.status(401).json({ error: 'Invalid refresh token' });
+    const email = String(req.body.email || '').trim().toLowerCase();
+    if (!EMAIL_RE.test(email)) {
+      return res.status(400).json({ error: 'Enter a valid email address', fields: { email: 'Enter a valid email address' } });
     }
-    
-    // Generate new tokens
-    const { accessToken, refreshToken: newRefreshToken } = generateTokens(user);
-    
-    // Update user's refresh token
-    user.refreshToken = newRefreshToken;
-    await user.save();
-    
-    // Set new refresh token in cookie
-    res.cookie('refreshToken', newRefreshToken, {
-      httpOnly: true,
-      secure: process.env.NODE_ENV === 'production',
-      sameSite: 'strict',
-      maxAge: 7 * 24 * 60 * 60 * 1000
-    });
-    
-    res.json({ token: accessToken });
-  } catch (error) {
-    console.error('Token refresh error:', error);
-    res.status(401).json({ error: 'Invalid refresh token' });
-  }
-});
-
-// Logout
-router.post('/logout', verifyToken, async (req, res) => {
-  try {
-    // Clear user's refresh token
-    const user = await User.findById(req.user.id);
+    const user = await User.findOne({ email });
     if (user) {
-      user.refreshToken = null;
+      const token = crypto.randomBytes(32).toString('base64url');
+      user.resetTokenHash = hashToken(token);
+      user.resetTokenExpires = new Date(Date.now() + RESET_TTL_MINUTES * 60 * 1000);
       await user.save();
+      // The token travels in the URL fragment, which browsers never send to servers or in Referer headers.
+      const link = `${appOrigin()}/reset-password#token=${token}`;
+      const { subject, html } = passwordResetEmail(user.name, link, RESET_TTL_MINUTES);
+      try {
+        await sendEmail(email, subject, html);
+      } catch (e) {
+        console.error('Reset email failed:', e.message);
+      }
     }
-    
-    // Clear refresh token cookie
-    res.clearCookie('refreshToken');
-    
-    res.json({ message: 'Logged out successfully' });
-  } catch (error) {
-    console.error('Logout error:', error);
-    res.status(500).json({ error: 'Logout failed' });
+    // Same answer either way, so this endpoint can't be used to find out who has an account.
+    return res.json({ message: FORGOT_MESSAGE });
+  } catch (err) {
+    return next(err);
   }
 });
 
-// Get current user
-router.get('/me', verifyToken, async (req, res) => {
+router.post('/reset-password', resetLimiter, async (req, res, next) => {
+  try {
+    const token = String(req.body.token || '');
+    const password = String(req.body.password || '');
+    if (password.length < 8) return res.status(400).json({ error: 'Check the highlighted fields', fields: { password: 'Use at least 8 characters' } });
+    if (password.length > 128) return res.status(400).json({ error: 'Check the highlighted fields', fields: { password: 'Use at most 128 characters' } });
+    const invalid = { error: 'This reset link is invalid or has expired. Request a new one.', code: 'RESET_INVALID' };
+    if (!/^[A-Za-z0-9_-]{40,64}$/.test(token)) return res.status(400).json(invalid);
+
+    // Find and burn the token in one step so a link can only ever be used once.
+    const user = await User.findOneAndUpdate(
+      { resetTokenHash: hashToken(token), resetTokenExpires: { $gt: new Date() } },
+      { $unset: { resetTokenHash: 1, resetTokenExpires: 1 } },
+      { new: true }
+    );
+    if (!user) return res.status(400).json(invalid);
+
+    user.password = password;
+    user.passwordChangedAt = new Date();
+    user.refreshToken = undefined; // signs out every other device
+    await user.save();
+    res.clearCookie('refreshToken', { ...cookieOptions, maxAge: undefined });
+
+    const { subject, html } = passwordChangedEmail(user.name);
+    sendEmail(user.email, subject, html).catch((e) => console.error('Password-changed email failed:', e.message));
+    return res.json({ message: 'Password updated. Sign in with your new password.', email: user.email });
+  } catch (err) {
+    return next(err);
+  }
+});
+
+router.post('/refresh-token', refreshLimiter, async (req, res) => {
+  const refreshToken = req.cookies?.refreshToken;
+  if (!refreshToken) return res.status(401).json({ error: 'Session expired' });
+  try {
+    const decoded = jwt.verify(refreshToken, config.jwtRefreshSecret, { algorithms: ['HS256'] });
+    const user = await User.findById(decoded.id);
+    if (!user || user.refreshToken !== refreshToken) return res.status(401).json({ error: 'Session expired' });
+    const session = await startSession(res, user);
+    return res.json(session);
+  } catch {
+    return res.status(401).json({ error: 'Session expired' });
+  }
+});
+
+router.post('/logout', async (req, res) => {
+  const refreshToken = req.cookies?.refreshToken;
+  if (refreshToken) {
+    await User.updateOne({ refreshToken }, { $unset: { refreshToken: 1 } }).catch(() => {});
+  }
+  res.clearCookie('refreshToken', { ...cookieOptions, maxAge: undefined });
+  res.json({ message: 'Signed out' });
+});
+
+router.get('/me', requireAuth, async (req, res, next) => {
   try {
     const user = await User.findById(req.user.id);
-    if (!user) {
-      return res.status(404).json({ error: 'User not found' });
-    }
-    res.json(user);
-  } catch (error) {
-    console.error('Get user error:', error);
-    res.status(500).json({ error: 'Failed to get user info' });
+    if (!user) return res.status(404).json({ error: 'Account not found' });
+    return res.json(user);
+  } catch (err) {
+    return next(err);
   }
 });
 
