@@ -12,7 +12,23 @@ function isValidEmail(email) {
   return typeof email === 'string' && email.length <= MAX_EMAIL_LENGTH && EMAIL_RE.test(email);
 }
 
-// The one place emails are canonicalised, so lookups, limits and storage agree.
-const normalizeEmail = (email) => String(email || '').trim().toLowerCase();
+// The one place emails are canonicalised, so lookups, limits and storage agree (#20).
+// NFKC folds look-alike forms (full-width "ａ", ligatures, composed vs decomposed
+// accents) into one spelling, so "ａsha@x.com" and "asha@x.com" are the same
+// account rather than two that look identical.
+const normalizeEmail = (email) => String(email || '').trim().normalize('NFKC').toLowerCase().normalize('NFKC');
 
-module.exports = { isValidEmail, normalizeEmail, MAX_EMAIL_LENGTH };
+// A few characters change again when the result is normalised a second time
+// (case mapping and compatibility folding interact). Sign-up refuses those.
+const isStableEmail = (email) => normalizeEmail(email) === normalizeEmail(normalizeEmail(email));
+
+// Spellings an account created before #20 could be stored under (trim +
+// lower-case only): as typed, and its composed/decomposed variants.
+const legacyEmails = (email) => {
+  const raw = String(email || '').trim();
+  const out = new Set([raw, raw.normalize('NFC'), raw.normalize('NFD')].map((v) => v.toLowerCase()));
+  out.delete(normalizeEmail(raw));
+  return [...out];
+};
+
+module.exports = { isValidEmail, normalizeEmail, isStableEmail, legacyEmails, MAX_EMAIL_LENGTH };

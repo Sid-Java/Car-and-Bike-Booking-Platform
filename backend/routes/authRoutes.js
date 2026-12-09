@@ -8,7 +8,7 @@ const { requireAuth } = require('../middleware/auth');
 const sendEmail = require('../utils/sendEmail');
 const { registrationEmail, passwordResetEmail, passwordChangedEmail } = require('../utils/emailTemplates');
 
-const { isValidEmail, normalizeEmail } = require('../lib/email');
+const { isValidEmail, normalizeEmail, isStableEmail, legacyEmails } = require('../lib/email');
 const { passwordTooLong, TOO_LONG_MESSAGE } = require('../lib/password');
 // 10 failed sign-ins per 15 minutes per IP; registrations are capped separately.
 const limiterBase = {
@@ -55,6 +55,15 @@ const cookieOptions = {
   path: '/api/auth',
 };
 
+// Accounts created before #20 were stored as trim().toLowerCase(); fall back to
+// that spelling so nobody is locked out by the new canonical form.
+async function findUserByEmail(rawEmail) {
+  const user = await User.findOne({ email: normalizeEmail(rawEmail) });
+  if (user) return user;
+  const legacy = legacyEmails(rawEmail);
+  return legacy.length ? User.findOne({ email: { $in: legacy } }) : null;
+}
+
 function issueTokens(user) {
   if (!config.jwtSecret) throw new Error('JWT_SECRET is not configured');
   const accessToken = jwt.sign({ id: user._id, role: user.role }, config.jwtSecret, { expiresIn: '15m', algorithm: 'HS256' });
@@ -78,12 +87,12 @@ router.post('/register', registerLimiter, async (req, res, next) => {
     const password = String(req.body.password || '');
     const fields = {};
     if (name.length < 2) fields.name = 'Enter your full name';
-    if (!isValidEmail(email)) fields.email = 'Enter a valid email address';
+    if (!isValidEmail(email) || !isStableEmail(req.body.email)) fields.email = 'Enter a valid email address';
     if (password.length < 8) fields.password = 'Use at least 8 characters';
     else if (passwordTooLong(password)) fields.password = TOO_LONG_MESSAGE;
     if (Object.keys(fields).length) return res.status(400).json({ error: 'Check the highlighted fields', fields });
 
-    if (await User.exists({ email })) {
+    if (await findUserByEmail(req.body.email)) {
       return res.status(409).json({ error: 'An account with this email already exists', fields: { email: 'Already registered — sign in instead' } });
     }
     const user = new User({ name, email, password });
@@ -104,7 +113,7 @@ router.post('/login', loginLimiter, loginPerAccount, async (req, res, next) => {
     const password = String(req.body.password || '');
     // Sign-in still accepts up to 128 characters so accounts created before the 72-byte rule keep working.
     if (!email || !password || password.length > 128) return res.status(400).json({ error: 'Enter your email and password' });
-    const user = await User.findOne({ email });
+    const user = await findUserByEmail(req.body.email);
     if (!user || !(await user.comparePassword(password))) {
       return res.status(401).json({ error: 'That email and password don’t match' });
     }
@@ -120,7 +129,7 @@ router.post('/forgot-password', forgotLimiter, forgotPerEmail, async (req, res, 
     if (!isValidEmail(email)) {
       return res.status(400).json({ error: 'Enter a valid email address', fields: { email: 'Enter a valid email address' } });
     }
-    const user = await User.findOne({ email });
+    const user = await findUserByEmail(req.body.email);
     if (user) {
       const token = crypto.randomBytes(32).toString('base64url');
       user.resetTokenHash = hashToken(token);
@@ -130,7 +139,8 @@ router.post('/forgot-password', forgotLimiter, forgotPerEmail, async (req, res, 
       const link = `${appOrigin()}/reset-password#token=${token}`;
       const { subject, html } = passwordResetEmail(user.name, link, RESET_TTL_MINUTES);
       try {
-        await sendEmail(email, subject, html);
+        // The address on file, not the typed spelling.
+        await sendEmail(user.email, subject, html);
       } catch (e) {
         console.error('Reset email failed:', e.message);
       }

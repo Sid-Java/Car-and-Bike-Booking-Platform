@@ -104,3 +104,37 @@ test('#11 rate limits: failed sign-ins are capped per account, not just per IP',
   // Other accounts are unaffected.
   assert.equal((await login({ email: 'bystander@example.com', password: 'real-password-2' })).status, 200);
 });
+
+test('#20 Unicode: look-alike emails resolve to one account', async () => {
+  const { normalizeEmail, isStableEmail } = require('../lib/email');
+  // Decomposed "é" (e + U+0301) vs composed "é"; full-width letters; ligature.
+  assert.equal(normalizeEmail('José@Example.com'), normalizeEmail('josé@example.com'));
+  assert.equal(normalizeEmail('ａsha@example.com'), 'asha@example.com');
+  assert.equal(normalizeEmail('ﬁona@example.com'), 'fiona@example.com');
+  assert.equal(isStableEmail('asha@example.com'), true);
+
+  const first = await register({ name: 'Jose', email: 'josé@example.com', password: 'unicode-pass-1' });
+  assert.equal(first.status, 201);
+  assert.equal(first.body.user.email, 'josé@example.com'.normalize('NFKC'));
+  // Same address typed with a decomposed accent: refused as a duplicate, not a second account.
+  const dupe = await register({ name: 'Jose 2', email: 'JOSÉ@example.com', password: 'unicode-pass-2' });
+  assert.equal(dupe.status, 409);
+  // And it signs in to the same account.
+  const signin = await login({ email: 'josé@EXAMPLE.com', password: 'unicode-pass-1' });
+  assert.equal(signin.status, 200);
+  assert.equal(signin.body.user.id ?? signin.body.user._id, first.body.user.id ?? first.body.user._id);
+  // Full-width look-alike of an existing account is the same account.
+  await register({ name: 'Asha W', email: 'asha.w@example.com', password: 'unicode-pass-3' });
+  assert.equal((await register({ name: 'Fake', email: 'ａsha.w@example.com', password: 'unicode-pass-4' })).status, 409);
+});
+
+test('#20 Unicode: accounts stored before canonical emails still sign in', async () => {
+  const User = require('../models/User');
+  // Simulate a pre-#20 account stored with a decomposed accent (trim + lower-case only).
+  await new User({ name: 'Legacy', email: 'rené@example.com', password: 'legacy-pass-1' }).save();
+  const r = await login({ email: 'RENÉ@example.com', password: 'legacy-pass-1' });
+  assert.equal(r.status, 200);
+  // Typed with a composed accent (how most phones send it): same old account, no duplicate.
+  assert.equal((await login({ email: 'ren\u00e9@example.com', password: 'legacy-pass-1' })).status, 200);
+  assert.equal((await register({ name: 'Dupe', email: 'ren\u00e9@example.com', password: 'other-pass-1' })).status, 409);
+});
