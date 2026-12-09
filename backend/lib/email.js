@@ -12,4 +12,7 @@ function isValidEmail(email) {
   return typeof email === 'string' && email.length <= MAX_EMAIL_LENGTH && EMAIL_RE.test(email);
 }
 
-module.exports = { isValidEmail, MAX_EMAIL_LENGTH };
+// The one place emails are canonicalised, so lookups, limits and storage agree.
+const normalizeEmail = (email) => String(email || '').trim().toLowerCase();
+
+module.exports = { isValidEmail, normalizeEmail, MAX_EMAIL_LENGTH };

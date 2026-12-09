@@ -8,7 +8,7 @@ const { requireAuth } = require('../middleware/auth');
 const sendEmail = require('../utils/sendEmail');
 const { registrationEmail, passwordResetEmail, passwordChangedEmail } = require('../utils/emailTemplates');
 
-const { isValidEmail } = require('../lib/email');
+const { isValidEmail, normalizeEmail } = require('../lib/email');
 const { passwordTooLong, TOO_LONG_MESSAGE } = require('../lib/password');
 // 10 failed sign-ins per 15 minutes per IP; registrations are capped separately.
 const limiterBase = {
@@ -26,11 +26,21 @@ const forgotPerEmail = rateLimit({
   ...limiterBase,
   windowMs: 60 * 60 * 1000,
   limit: config.env === 'test' ? 1000 : 3,
-  keyGenerator: (req) => `email:${String(req.body?.email || '').trim().toLowerCase()}`,
+  keyGenerator: (req) => `email:${normalizeEmail(req.body?.email)}`,
   // Pretend success so the limiter can't be used to learn which emails have accounts.
   handler: (_req, res) => res.json({ message: FORGOT_MESSAGE }),
 });
 const resetLimiter = rateLimit({ ...limiterBase, limit: config.env === 'test' ? 1000 : 10 });
+// Failed sign-ins are also counted per account, so an attacker rotating IP addresses
+// still gets only 10 guesses at one password per 15 minutes. Only failures count,
+// and the window is short, so the owner is never locked out for long.
+const loginPerAccount = rateLimit({
+  ...limiterBase,
+  limit: 10,
+  skipSuccessfulRequests: true,
+  keyGenerator: (req) => `login:${normalizeEmail(req.body?.email)}`,
+  message: { error: 'Too many failed attempts for this account. Try again in 15 minutes, or reset your password.' },
+});
 
 const RESET_TTL_MINUTES = 30;
 const FORGOT_MESSAGE = 'If an account exists for that email, we’ve sent a link to reset the password.';
@@ -64,7 +74,7 @@ async function startSession(res, user) {
 router.post('/register', registerLimiter, async (req, res, next) => {
   try {
     const name = String(req.body.name || '').trim();
-    const email = String(req.body.email || '').trim().toLowerCase();
+    const email = normalizeEmail(req.body.email);
     const password = String(req.body.password || '');
     const fields = {};
     if (name.length < 2) fields.name = 'Enter your full name';
@@ -88,9 +98,9 @@ router.post('/register', registerLimiter, async (req, res, next) => {
   }
 });
 
-router.post('/login', loginLimiter, async (req, res, next) => {
+router.post('/login', loginLimiter, loginPerAccount, async (req, res, next) => {
   try {
-    const email = String(req.body.email || '').trim().toLowerCase();
+    const email = normalizeEmail(req.body.email);
     const password = String(req.body.password || '');
     // Sign-in still accepts up to 128 characters so accounts created before the 72-byte rule keep working.
     if (!email || !password || password.length > 128) return res.status(400).json({ error: 'Enter your email and password' });
@@ -106,7 +116,7 @@ router.post('/login', loginLimiter, async (req, res, next) => {
 
 router.post('/forgot-password', forgotLimiter, forgotPerEmail, async (req, res, next) => {
   try {
-    const email = String(req.body.email || '').trim().toLowerCase();
+    const email = normalizeEmail(req.body.email);
     if (!isValidEmail(email)) {
       return res.status(400).json({ error: 'Enter a valid email address', fields: { email: 'Enter a valid email address' } });
     }

@@ -85,3 +85,22 @@ test('#2 bcrypt: passwords over 72 bytes are refused, not silently cut', async (
   // Sign-in itself still works for the 72-byte account.
   assert.equal((await login({ email: 'max72@example.com', password: at72 })).status, 200);
 });
+
+test('#11 rate limits: failed sign-ins are capped per account, not just per IP', async () => {
+  await register({ name: 'Target', email: 'target@example.com', password: 'real-password-1' });
+  await register({ name: 'Bystander', email: 'bystander@example.com', password: 'real-password-2' });
+  // Correct sign-ins don't use up the allowance.
+  for (let i = 0; i < 3; i++) assert.equal((await login({ email: 'target@example.com', password: 'real-password-1' })).status, 200);
+  // 10 wrong guesses, each from a different client IP (trust proxy = 1 hop).
+  for (let i = 0; i < 10; i++) {
+    const r = await request(app).post('/api/auth/login').set('X-Forwarded-For', `203.0.113.${i + 1}`)
+      .send({ email: ' TARGET@example.com ', password: `guess-${i}` });
+    assert.equal(r.status, 401, `guess ${i}`);
+  }
+  // The 11th attempt is blocked whatever the IP, spelling or password.
+  const blocked = await request(app).post('/api/auth/login').set('X-Forwarded-For', '198.51.100.7')
+    .send({ email: 'target@example.com', password: 'real-password-1' });
+  assert.equal(blocked.status, 429);
+  // Other accounts are unaffected.
+  assert.equal((await login({ email: 'bystander@example.com', password: 'real-password-2' })).status, 200);
+});
